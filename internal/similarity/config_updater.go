@@ -85,6 +85,7 @@ func (cu *ConfigUpdater) updateConfigFile(weights config.SimilarityWeights, resu
 	backupFile := filepath.Join(cu.backupDir, fmt.Sprintf("config_%s.go",
 		result.Timestamp.Format("20060102_150405")))
 
+	//nolint:gosec // G703: backup path is built from the tool's own backup directory
 	if writeErr := os.WriteFile(backupFile, content, 0o600); writeErr != nil {
 		return fmt.Errorf("failed to create backup: %w", writeErr)
 	}
@@ -94,6 +95,7 @@ func (cu *ConfigUpdater) updateConfigFile(weights config.SimilarityWeights, resu
 	updatedContent := cu.updateWeightConstants(string(content), weights)
 
 	// Write updated config
+	//nolint:gosec // G703: configFile is the repository's own config path, not user input
 	if writeErr := os.WriteFile(configFile, []byte(updatedContent), 0o600); writeErr != nil {
 		return fmt.Errorf("failed to write updated config: %w", writeErr)
 	}
@@ -133,14 +135,7 @@ func (cu *ConfigUpdater) updateWeightConstants(content string, weights config.Si
 // updateConstantLine updates a single constant declaration line.
 func (cu *ConfigUpdater) updateConstantLine(line, constantName string, value float64) string {
 	// Find the indentation
-	indent := ""
-	for _, char := range line {
-		if char == ' ' || char == '\t' {
-			indent += string(char)
-		} else {
-			break
-		}
-	}
+	indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
 
 	// Generate new line with comment
 	timestamp := time.Now().Format("2006-01-02")
@@ -183,40 +178,40 @@ func (cu *ConfigUpdater) generateUpdateSummary(result *UpdateResult, validation 
 	var summary strings.Builder
 
 	summary.WriteString("=== CONFIGURATION UPDATE SUMMARY ===\n")
-	summary.WriteString(fmt.Sprintf("Update Time: %s\n", result.Timestamp.Format("2006-01-02 15:04:05")))
-	summary.WriteString(fmt.Sprintf("Files Updated: %d\n", len(result.UpdatedFiles)))
-	summary.WriteString(fmt.Sprintf("Backup Files Created: %d\n", len(result.BackupFiles)))
+	_, _ = fmt.Fprintf(&summary, "Update Time: %s\n", result.Timestamp.Format("2006-01-02 15:04:05"))
+	_, _ = fmt.Fprintf(&summary, "Files Updated: %d\n", len(result.UpdatedFiles))
+	_, _ = fmt.Fprintf(&summary, "Backup Files Created: %d\n", len(result.BackupFiles))
 
 	summary.WriteString("\n--- WEIGHT CHANGES ---\n")
-	summary.WriteString(fmt.Sprintf("TreeEdit:        %.4f → %.4f (%+.4f)\n",
+	_, _ = fmt.Fprintf(&summary, "TreeEdit:        %.4f → %.4f (%+.4f)\n",
 		result.OldWeights.TreeEdit, result.NewWeights.TreeEdit,
-		result.NewWeights.TreeEdit-result.OldWeights.TreeEdit))
-	summary.WriteString(fmt.Sprintf("TokenSimilarity: %.4f → %.4f (%+.4f)\n",
+		result.NewWeights.TreeEdit-result.OldWeights.TreeEdit)
+	_, _ = fmt.Fprintf(&summary, "TokenSimilarity: %.4f → %.4f (%+.4f)\n",
 		result.OldWeights.TokenSimilarity, result.NewWeights.TokenSimilarity,
-		result.NewWeights.TokenSimilarity-result.OldWeights.TokenSimilarity))
-	summary.WriteString(fmt.Sprintf("Structural:      %.4f → %.4f (%+.4f)\n",
+		result.NewWeights.TokenSimilarity-result.OldWeights.TokenSimilarity)
+	_, _ = fmt.Fprintf(&summary, "Structural:      %.4f → %.4f (%+.4f)\n",
 		result.OldWeights.Structural, result.NewWeights.Structural,
-		result.NewWeights.Structural-result.OldWeights.Structural))
-	summary.WriteString(fmt.Sprintf("Signature:       %.4f → %.4f (%+.4f)\n",
+		result.NewWeights.Structural-result.OldWeights.Structural)
+	_, _ = fmt.Fprintf(&summary, "Signature:       %.4f → %.4f (%+.4f)\n",
 		result.OldWeights.Signature, result.NewWeights.Signature,
-		result.NewWeights.Signature-result.OldWeights.Signature))
+		result.NewWeights.Signature-result.OldWeights.Signature)
 
 	summary.WriteString("\n--- PERFORMANCE IMPROVEMENT ---\n")
-	summary.WriteString(fmt.Sprintf("Mean Absolute Error: %.6f\n", validation.MAE))
-	summary.WriteString(fmt.Sprintf("Root Mean Square Error: %.6f\n", validation.RMSE))
-	summary.WriteString(fmt.Sprintf("Pearson Correlation: %.6f\n", validation.PearsonR))
-	summary.WriteString(fmt.Sprintf("Classification Accuracy: %.6f\n", validation.Accuracy))
-	summary.WriteString(fmt.Sprintf("F1 Score: %.6f\n", validation.F1Score))
-	summary.WriteString(fmt.Sprintf("Robustness Score: %.6f\n", validation.RobustnessScore))
+	_, _ = fmt.Fprintf(&summary, "Mean Absolute Error: %.6f\n", validation.MAE)
+	_, _ = fmt.Fprintf(&summary, "Root Mean Square Error: %.6f\n", validation.RMSE)
+	_, _ = fmt.Fprintf(&summary, "Pearson Correlation: %.6f\n", validation.PearsonR)
+	_, _ = fmt.Fprintf(&summary, "Classification Accuracy: %.6f\n", validation.Accuracy)
+	_, _ = fmt.Fprintf(&summary, "F1 Score: %.6f\n", validation.F1Score)
+	_, _ = fmt.Fprintf(&summary, "Robustness Score: %.6f\n", validation.RobustnessScore)
 
 	summary.WriteString("\n--- FILES MODIFIED ---\n")
 	for _, file := range result.UpdatedFiles {
-		summary.WriteString(fmt.Sprintf("Updated: %s\n", file))
+		_, _ = fmt.Fprintf(&summary, "Updated: %s\n", file)
 	}
 
 	summary.WriteString("\n--- BACKUP FILES ---\n")
 	for _, file := range result.BackupFiles {
-		summary.WriteString(fmt.Sprintf("Backup: %s\n", file))
+		_, _ = fmt.Fprintf(&summary, "Backup: %s\n", file)
 	}
 
 	summary.WriteString("\n--- NEXT STEPS ---\n")
@@ -302,6 +297,7 @@ func (cu *ConfigUpdater) RevertConfig() error {
 
 	// Restore original config
 	configFile := "internal/config/config.go"
+	//nolint:gosec // G703: fixed config path; content is a backup this tool wrote
 	if writeErr := os.WriteFile(configFile, content, 0o600); writeErr != nil {
 		return fmt.Errorf("failed to restore config file: %w", writeErr)
 	}

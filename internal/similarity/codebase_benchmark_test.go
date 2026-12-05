@@ -556,14 +556,14 @@ func BenchmarkCodebaseBenchmark_extractFunctionsFromFile(b *testing.B) {
 	content.WriteString("package benchmark\n\n")
 
 	for i := range 50 {
-		content.WriteString(fmt.Sprintf(`
+		_, _ = fmt.Fprintf(&content, `
 func function%d() {
 	x := %d
 	y := x * 2
 	z := y + 1
 	return z
 }
-`, i, i))
+`, i, i)
 	}
 
 	err := os.WriteFile(testFile, []byte(content.String()), 0644)

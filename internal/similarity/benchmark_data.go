@@ -19,6 +19,15 @@ type BenchmarkCase struct {
 	Category           string  // e.g., "identical", "high_similar", "medium_similar", "low_similar", "different"
 }
 
+// Benchmark case categories.
+const (
+	categoryIdentical     = "identical"
+	categoryHighSimilar   = "high_similar"
+	categoryMediumSimilar = "medium_similar"
+	categoryLowSimilar    = "low_similar"
+	categoryDifferent     = "different"
+)
+
 // GetBenchmarkDataset returns a comprehensive dataset for weight optimization.
 //
 //nolint:funlen,mnd // dataset definition requires explicit listing of scenarios and literal expectations
@@ -36,7 +45,7 @@ func add(a, b int) int {
 	return a + b
 }`,
 			ExpectedSimilarity: 1.0,
-			Category:           "identical",
+			Category:           categoryIdentical,
 		},
 
 		// High similarity - same logic, different variable names
@@ -53,7 +62,7 @@ func addNumbers(a, b int) int {
 	return sum
 }`,
 			ExpectedSimilarity: 0.85,
-			Category:           "high_similar",
+			Category:           categoryHighSimilar,
 		},
 
 		// High similarity - same structure, minor differences
@@ -76,7 +85,7 @@ func sumSlice(numbers []int) int {
 	return sum
 }`,
 			ExpectedSimilarity: 0.9,
-			Category:           "high_similar",
+			Category:           categoryHighSimilar,
 		},
 
 		// Medium similarity - similar pattern, different operations
@@ -91,7 +100,7 @@ func divide(a, b int) int {
 	return a / b
 }`,
 			ExpectedSimilarity: 0.7,
-			Category:           "medium_similar",
+			Category:           categoryMediumSimilar,
 		},
 
 		// Medium similarity - similar control flow, different logic
@@ -118,7 +127,7 @@ func findMin(numbers []int) int {
 	return min
 }`,
 			ExpectedSimilarity: 0.75,
-			Category:           "medium_similar",
+			Category:           categoryMediumSimilar,
 		},
 
 		// Low similarity - same signature, different implementation
@@ -143,7 +152,7 @@ func process(data []int) []int {
 	return result
 }`,
 			ExpectedSimilarity: 0.4,
-			Category:           "low_similar",
+			Category:           categoryLowSimilar,
 		},
 
 		// Very different functions
@@ -161,7 +170,7 @@ func printHello(name string) {
 	fmt.Printf("Hello, %s!\n", name)
 }`,
 			ExpectedSimilarity: 0.1,
-			Category:           "different",
+			Category:           categoryDifferent,
 		},
 
 		// Go-specific patterns: Interface methods
@@ -184,7 +193,7 @@ func (w *AnotherWriter) Write(bytes []byte) (int, error) {
 	return len(bytes), nil
 }`,
 			ExpectedSimilarity: 0.9,
-			Category:           "high_similar",
+			Category:           categoryHighSimilar,
 		},
 
 		// Go-specific patterns: Error handling
@@ -207,7 +216,7 @@ func loadData(path string) ([]byte, error) {
 	return content, nil
 }`,
 			ExpectedSimilarity: 0.85,
-			Category:           "high_similar",
+			Category:           categoryHighSimilar,
 		},
 
 		// Go-specific patterns: Goroutines and channels
@@ -236,7 +245,7 @@ func calculateAsync(numbers []int, output chan<- int) {
 	}()
 }`,
 			ExpectedSimilarity: 0.9,
-			Category:           "high_similar",
+			Category:           categoryHighSimilar,
 		},
 	}
 }

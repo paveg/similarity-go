@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `summary.suppressed_functions` (#20).
 - Mutation testing with gremlins (`make mutation`, weekly Mutation workflow).
 
+### Security
+
+- Build and test with Go 1.27 (latest patch). Go 1.25 is out of support, so release
+  binaries no longer pick up standard-library security fixes.
+- CI runs `govulncheck` on every PR and push to main.
+- Dependabot opens weekly grouped updates for Go modules and GitHub Actions.
+
+### Changed
+
+- cobra 1.10.2, pflag 1.1.0.
+
 ### Fixed
 
 - Normalizing a function rewrote its original AST (parameter names and types, and every

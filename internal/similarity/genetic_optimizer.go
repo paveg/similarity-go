@@ -256,9 +256,9 @@ func (g *GeneticOptimizer) calculatePopulationDiversity(population []Individual)
 	var totalDistance float64
 	comparisons := 0
 
-	for i := range population {
-		for j := i + 1; j < len(population); j++ {
-			distance := g.calculateWeightDistance(population[i].Weights, population[j].Weights)
+	for i, a := range population {
+		for _, b := range population[i+1:] {
+			distance := g.calculateWeightDistance(a.Weights, b.Weights)
 			totalDistance += distance
 			comparisons++
 		}

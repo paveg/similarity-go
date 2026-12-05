@@ -29,18 +29,21 @@ func Abs[T interface {
 }
 
 // MinInt is a convenience function for integer minimum.
+//
 // Deprecated: Use Min[int] instead.
 func MinInt(a, b int) int {
 	return Min(a, b)
 }
 
 // MaxInt is a convenience function for integer maximum.
+//
 // Deprecated: Use Max[int] instead.
 func MaxInt(a, b int) int {
 	return Max(a, b)
 }
 
 // AbsInt is a convenience function for integer absolute value.
+//
 // Deprecated: Use Abs[int] instead.
 func AbsInt(x int) int {
 	return Abs(x)
