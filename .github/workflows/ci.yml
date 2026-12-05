@@ -15,6 +15,9 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    env:
+      # Empty on Dependabot and fork PRs, which get no Actions secrets.
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
     
     steps:
       - name: Checkout code
@@ -40,10 +43,13 @@ jobs:
         run: |
           go test -race -coverprofile=coverage.out -covermode=atomic ./...
           
+      # Codecov refuses tokenless uploads for this repo, so skip the upload without a token
+      # instead of failing the job.
       - name: Upload coverage reports to Codecov
+        if: env.CODECOV_TOKEN != ''
         uses: codecov/codecov-action@v7
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
+          token: ${{ env.CODECOV_TOKEN }}
           files: ./coverage.out
           flags: unittests
           name: codecov-umbrella
