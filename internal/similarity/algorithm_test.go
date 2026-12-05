@@ -5,6 +5,7 @@ import (
 	goast "go/ast"
 	"go/parser"
 	"go/token"
+	"strings"
 	"testing"
 	"time"
 
@@ -1340,13 +1341,14 @@ func test() {`
 func test() {`
 
 	// Add many similar statements
+	var body1, body2 strings.Builder
 	for i := range 50 {
-		largeSource1 += fmt.Sprintf("\n\tx%d := %d", i, i)
-		largeSource2 += fmt.Sprintf("\n\ty%d := %d", i, i+1) // Slightly different
+		_, _ = fmt.Fprintf(&body1, "\n\tx%d := %d", i, i)
+		_, _ = fmt.Fprintf(&body2, "\n\ty%d := %d", i, i+1) // Slightly different
 	}
 
-	largeSource1 += "\n}"
-	largeSource2 += "\n}"
+	largeSource1 += body1.String() + "\n}"
+	largeSource2 += body2.String() + "\n}"
 
 	function1 := testhelpers.CreateFunctionFromSource(t, largeSource1, "test")
 	function2 := testhelpers.CreateFunctionFromSource(t, largeSource2, "test")

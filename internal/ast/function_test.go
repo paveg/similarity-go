@@ -474,7 +474,7 @@ func complexFunction(a, b int) (int, error) {
 	}
 }
 
-func TestFunction_NormalizeEdgeCases(t *testing.T) {
+func TestFunction_NormalizeEdgeCases(t *testing.T) { //nolint:gocognit // table-driven test with per-case checks
 	tests := []struct {
 		name           string
 		function       *astpkg.Function

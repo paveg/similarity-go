@@ -1,7 +1,7 @@
 # Go Code Similarity Detection Tool - Makefile
 
 # Variables
-GO_VERSION := 1.25.0
+GO_VERSION := 1.27
 BINARY_NAME := similarity-go
 MAIN_PATH := ./cmd/similarity-go
 COVERAGE_OUT := coverage.out

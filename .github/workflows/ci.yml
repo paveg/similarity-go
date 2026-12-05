@@ -9,7 +9,7 @@ on:
     branches: [main]
 
 env:
-  GO_VERSION: "1.25.0"
+  GO_VERSION: "1.27"
 
 jobs:
   test:
@@ -72,9 +72,27 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v8
         with:
-          version: v2.4.0  # golangci-lint v2.x
+          version: v2.15.0  # v2.4 cannot type-check Go 1.27
           args: --timeout=5m --config .golangci.yml
           
+  vulncheck:
+    name: Vulncheck
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      # Fails when code reachable from this module calls a known-vulnerable function, in
+      # dependencies or in the Go standard library of the toolchain above.
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
   build:
     name: Build
     runs-on: ubuntu-latest
