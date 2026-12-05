@@ -145,6 +145,19 @@ The project maintains high test coverage with comprehensive test suites:
 - **Config package**: 81.4% coverage
 - **Full test suite**: Race condition detection and parallel processing tests
 
+### Mutation Testing
+
+[gremlins](https://github.com/go-gremlins/gremlins) checks that the tests catch
+deliberate bugs. It is too slow for every PR, so the Mutation workflow runs it weekly,
+by hand, and on PRs that change how it runs, split into four parallel shards. It
+reports surviving mutants without failing the build.
+
+```bash
+go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0
+make mutation              # whole module (about 20 minutes on 4 cores)
+make mutation SHARD=core   # one shard: core, stats, tuning or rest
+```
+
 ## Architecture
 
 ```text

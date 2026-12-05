@@ -1,0 +1,61 @@
+name: Mutation
+permissions:
+  contents: read
+
+# Mutation testing is slow, so it stays out of per-PR CI: it runs weekly, by hand, and on
+# PRs that change how it runs. It reports only; no efficacy gate yet.
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Mondays 03:00 UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/mutation.yml
+      - scripts/mutation.sh
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.25.0"
+  GREMLINS_VERSION: v0.7.0
+
+jobs:
+  mutation:
+    name: Mutation (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # scripts/mutation.sh defines the shards.
+        shard: [core, stats, tuning, rest]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Install gremlins
+        run: go install "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}"
+
+      - name: Run gremlins
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          ./scripts/mutation.sh "$SHARD" --output "gremlins-$SHARD.json" --output-statuses lt \
+            | tee "gremlins-$SHARD.log"
+          tail -n 4 "gremlins-$SHARD.log" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gremlins-${{ matrix.shard }}
+          path: gremlins-${{ matrix.shard }}.*
+          retention-days: 14
