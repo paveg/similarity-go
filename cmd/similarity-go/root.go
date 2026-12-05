@@ -2,10 +2,13 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -15,7 +18,6 @@ import (
 	"github.com/paveg/similarity-go/internal/config"
 	"github.com/paveg/similarity-go/internal/similarity"
 	"github.com/paveg/similarity-go/internal/worker"
-	"github.com/paveg/similarity-go/pkg/mathutil"
 )
 
 const (
@@ -70,7 +72,7 @@ Detects similar code blocks that could be consolidated, helping with refactoring
 	// Allow overriding config values via flags - will be parsed in runSimilarityCheck
 	rootCmd.Flags().Float64P("threshold", "t", 0, "similarity threshold (0.0-1.0)")
 	rootCmd.Flags().StringP("format", "f", "", "output format (json|yaml)")
-	rootCmd.Flags().IntP("workers", "w", 0, "number of parallel workers")
+	rootCmd.Flags().IntP("workers", "w", 0, "number of parallel workers (0 = one per CPU, 1 = serial)")
 	rootCmd.Flags().Bool("cache", false, "enable caching")
 	rootCmd.Flags().String("ignore", "", "ignore file path")
 	rootCmd.Flags().Int("min-lines", 0, "minimum function lines to analyze")
@@ -180,7 +182,7 @@ func findSimilarFunctions(
 	allFunctions []*ast.Function,
 	verbose bool,
 ) ([]similarity.Match, error) {
-	if cfg.CLI.DefaultWorkers > 1 {
+	if useParallel(cfg.CLI.DefaultWorkers) {
 		return findSimilarFunctionsParallel(cfg, detector, allFunctions, verbose)
 	}
 
@@ -189,6 +191,12 @@ func findSimilarFunctions(
 		_, _ = fmt.Fprintf(os.Stderr, "[similarity-go] Using serial processing\n")
 	}
 	return detector.FindSimilarFunctions(allFunctions), nil
+}
+
+// useParallel reports whether to compare functions in parallel. One worker means serial;
+// zero (the default) means one worker per CPU, as the worker pool reads it.
+func useParallel(workers int) bool {
+	return workers != 1
 }
 
 // findSimilarFunctionsParallel finds similar functions using parallel processing.
@@ -294,6 +302,21 @@ func writeOutput(output map[string]any, format, outputPath string) error {
 	return nil
 }
 
+// functionKey identifies a function by where it is. Function.Hash leaves out the file, so
+// two functions with the same name, signature and lines in different files share a hash.
+func functionKey(fn *ast.Function) string {
+	return fmt.Sprintf("%s:%d:%s", fn.File, fn.StartLine, fn.Name)
+}
+
+// compareFunctions orders functions by file, then start line, then name.
+func compareFunctions(a, b *ast.Function) int {
+	return cmp.Or(
+		cmp.Compare(a.File, b.File),
+		cmp.Compare(a.StartLine, b.StartLine),
+		cmp.Compare(a.Name, b.Name),
+	)
+}
+
 // buildSimilarityGraph creates a graph of function similarities from matches.
 func buildSimilarityGraph(
 	matches []similarity.Match,
@@ -302,23 +325,22 @@ func buildSimilarityGraph(
 	allFunctions := make(map[string]*ast.Function)
 
 	for _, match := range matches {
-		hash1 := match.Function1.Hash()
-		hash2 := match.Function2.Hash()
+		key1 := functionKey(match.Function1)
+		key2 := functionKey(match.Function2)
 
-		// Store functions by hash
-		allFunctions[hash1] = match.Function1
-		allFunctions[hash2] = match.Function2
+		allFunctions[key1] = match.Function1
+		allFunctions[key2] = match.Function2
 
 		// Add edges in both directions
-		if functionGraph[hash1] == nil {
-			functionGraph[hash1] = make(map[string]similarity.Match)
+		if functionGraph[key1] == nil {
+			functionGraph[key1] = make(map[string]similarity.Match)
 		}
-		if functionGraph[hash2] == nil {
-			functionGraph[hash2] = make(map[string]similarity.Match)
+		if functionGraph[key2] == nil {
+			functionGraph[key2] = make(map[string]similarity.Match)
 		}
 
-		functionGraph[hash1][hash2] = match
-		functionGraph[hash2][hash1] = similarity.Match{
+		functionGraph[key1][key2] = match
+		functionGraph[key2][key1] = similarity.Match{
 			Function1:  match.Function2,
 			Function2:  match.Function1,
 			Similarity: match.Similarity,
@@ -330,18 +352,16 @@ func buildSimilarityGraph(
 
 // groupSimilarMatches groups similar matches by functions that appear together.
 // Uses transitive clustering to group functions that are similar to each other.
+// The result does not depend on the order of matches: functions within a group are
+// sorted by file and line, and groups by their first function.
 func groupSimilarMatches(matches []similarity.Match) [][]similarity.Match {
 	if len(matches) == 0 {
 		return nil
 	}
 
-	// Create a graph of function similarities
 	functionGraph, allFunctions := buildSimilarityGraph(matches)
-
-	// Use Union-Find (Disjoint Set) to group connected components
 	groups := findConnectedGroups(functionGraph, allFunctions)
 
-	// Convert to the required format
 	return convertGroupsToMatches(groups, functionGraph)
 }
 
@@ -353,47 +373,25 @@ func convertGroupsToMatches(
 	var result [][]similarity.Match
 
 	for _, group := range groups {
-		const minGroupSize = 2
-		if len(group) < minGroupSize {
-			continue // Skip single function groups
-		}
-
 		var groupMatches []similarity.Match
-		added := make(map[string]bool)
 
-		// Generate all pairwise matches within the group
+		// Every matched pair within the group, in a fixed order
 		for i, func1 := range group {
-			for j := i + 1; j < len(group); j++ {
-				func2 := group[j]
-				hash1 := func1.Hash()
-				hash2 := func2.Hash()
-
-				// Avoid duplicate matches
-				key := generateMatchKey(hash1, hash2)
-
-				if !added[key] {
-					if match, exists := functionGraph[hash1][hash2]; exists {
-						groupMatches = append(groupMatches, match)
-						added[key] = true
-					}
+			for _, func2 := range group[i+1:] {
+				if match, exists := functionGraph[functionKey(func1)][functionKey(func2)]; exists {
+					groupMatches = append(groupMatches, match)
 				}
 			}
 		}
 
-		if len(groupMatches) > 0 {
-			result = append(result, groupMatches)
-		}
+		result = append(result, groupMatches)
 	}
 
 	return result
 }
 
-// generateMatchKey creates a consistent key for a pair of function hashes.
-func generateMatchKey(hash1, hash2 string) string {
-	return mathutil.CreateConsistentKey(hash1, hash2)
-}
-
-// findConnectedGroups uses DFS to find connected components in the similarity graph.
+// findConnectedGroups finds the connected components of the similarity graph that have
+// more than one function, each sorted, and sorts the groups by their first function.
 func findConnectedGroups(
 	graph map[string]map[string]similarity.Match,
 	allFunctions map[string]*ast.Function,
@@ -401,36 +399,48 @@ func findConnectedGroups(
 	visited := make(map[string]bool)
 	var groups [][]*ast.Function
 
-	// Perform DFS from each unvisited node
-	for functionHash := range allFunctions {
-		if !visited[functionHash] {
-			var group []*ast.Function
-			dfsVisit(graph, allFunctions, functionHash, visited, &group)
-			if len(group) > 1 { // Only include groups with multiple functions
-				groups = append(groups, group)
-			}
+	for _, key := range slices.Sorted(maps.Keys(allFunctions)) {
+		if visited[key] {
+			continue
+		}
+
+		var group []*ast.Function
+		dfsVisit(graph, allFunctions, key, visited, &group)
+		if len(group) > 1 {
+			slices.SortFunc(group, compareFunctions)
+			groups = append(groups, group)
 		}
 	}
+
+	slices.SortFunc(groups, func(a, b []*ast.Function) int {
+		return compareFunctions(a[0], b[0])
+	})
 
 	return groups
 }
 
 // dfsVisit performs depth-first search to collect all connected functions.
 func dfsVisit(graph map[string]map[string]similarity.Match, allFunctions map[string]*ast.Function,
-	currentHash string, visited map[string]bool, group *[]*ast.Function) {
-	visited[currentHash] = true
-	if function, exists := allFunctions[currentHash]; exists {
-		*group = append(*group, function)
-	}
+	currentKey string, visited map[string]bool, group *[]*ast.Function) {
+	visited[currentKey] = true
+	*group = append(*group, allFunctions[currentKey])
 
-	// Visit all connected functions
-	if neighbors, exists := graph[currentHash]; exists {
-		for neighborHash := range neighbors {
-			if !visited[neighborHash] {
-				dfsVisit(graph, allFunctions, neighborHash, visited, group)
-			}
+	for neighborKey := range graph[currentKey] {
+		if !visited[neighborKey] {
+			dfsVisit(graph, allFunctions, neighborKey, visited, group)
 		}
 	}
+}
+
+// groupFunctions returns the distinct functions of a match group, sorted by file and line.
+func groupFunctions(group []similarity.Match) []*ast.Function {
+	seen := make(map[string]*ast.Function)
+	for _, match := range group {
+		seen[functionKey(match.Function1)] = match.Function1
+		seen[functionKey(match.Function2)] = match.Function2
+	}
+
+	return slices.SortedFunc(maps.Values(seen), compareFunctions)
 }
 
 // countDuplications counts the total number of unique duplicate functions across all groups.
@@ -438,53 +448,46 @@ func countDuplications(groups [][]similarity.Match) int {
 	uniqueFunctions := make(map[string]bool)
 
 	for _, group := range groups {
-		for _, match := range group {
-			// Use function hash to identify unique functions
-			uniqueFunctions[match.Function1.Hash()] = true
-			uniqueFunctions[match.Function2.Hash()] = true
+		for _, fn := range groupFunctions(group) {
+			uniqueFunctions[functionKey(fn)] = true
 		}
 	}
 
 	return len(uniqueFunctions)
 }
 
-// formatSimilarGroups formats similarity groups for output.
+// formatSimilarGroups formats similarity groups for output. Each group lists all of its
+// functions, and its score is the highest similarity between two of them.
 func formatSimilarGroups(groups [][]similarity.Match, cfg *config.Config) []map[string]any {
 	var result []map[string]any
 
-	for i, group := range groups {
+	for _, group := range groups {
 		if len(group) == 0 {
 			continue
 		}
 
-		// For now, each group contains one match (pair of similar functions)
-		match := group[0]
-
-		functions := []map[string]any{
-			{
-				"file":       match.Function1.File,
-				"function":   match.Function1.Name,
-				"start_line": match.Function1.StartLine,
-				"end_line":   match.Function1.EndLine,
-				"hash":       match.Function1.Hash(),
-			},
-			{
-				"file":       match.Function2.File,
-				"function":   match.Function2.Name,
-				"start_line": match.Function2.StartLine,
-				"end_line":   match.Function2.EndLine,
-				"hash":       match.Function2.Hash(),
-			},
+		var functions []map[string]any
+		for _, fn := range groupFunctions(group) {
+			functions = append(functions, map[string]any{
+				"file":       fn.File,
+				"function":   fn.Name,
+				"start_line": fn.StartLine,
+				"end_line":   fn.EndLine,
+				"hash":       fn.Hash(),
+			})
 		}
 
-		groupData := map[string]any{
-			"id":                  fmt.Sprintf("group_%d", i+1),
-			"similarity_score":    match.Similarity,
+		score := 0.0
+		for _, match := range group {
+			score = max(score, match.Similarity)
+		}
+
+		result = append(result, map[string]any{
+			"id":                  fmt.Sprintf("group_%d", len(result)+1),
+			"similarity_score":    score,
 			"functions":           functions,
 			"refactor_suggestion": cfg.Output.RefactorSuggestion,
-		}
-
-		result = append(result, groupData)
+		})
 	}
 
 	return result

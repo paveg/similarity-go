@@ -24,6 +24,8 @@ type Function struct {
 	LineCount  int           // Number of lines in the function
 	Suppressed bool          // Doc comment has the //similarity:ignore directive
 	mu         sync.RWMutex  // Protects cached fields (hash, signature)
+
+	normalizeOnce sync.Once // Builds Normalized from AST once, safely across goroutines
 }
 
 // GetSignature returns the function signature as a string.
@@ -163,34 +165,28 @@ func (f *Function) Hash() string {
 // Normalization removes variable names, literal values, and other non-structural elements
 // while preserving the essential structure for similarity comparison.
 func (f *Function) Normalize() *Function {
-	if f.Normalized != nil {
-		return &Function{
-			Name:       f.Name,
-			File:       f.File,
-			StartLine:  f.StartLine,
-			EndLine:    f.EndLine,
-			AST:        f.Normalized,
-			Normalized: f.Normalized,
-			LineCount:  f.LineCount,
-		}
-	}
-
-	if f.AST == nil {
+	if f.AST == nil && f.Normalized == nil {
 		return f
 	}
 
-	// Create a deep copy of the AST and normalize it
-	normalizedAST := f.deepCopyFuncDecl(f.AST)
-	f.normalizeNode(normalizedAST)
+	// Normalizing copies and rewrites the whole AST, and every comparison asks for it, so
+	// build it once per function. A Normalized set beforehand is used as is.
+	f.normalizeOnce.Do(func() {
+		if f.Normalized == nil {
+			normalizedAST := f.deepCopyFuncDecl(f.AST)
+			f.normalizeNode(normalizedAST)
+			f.Normalized = normalizedAST
+		}
+	})
 
-	// Return a new Function without modifying the original
+	// Return a new Function without modifying the original's AST
 	return &Function{
 		Name:       f.Name,
 		File:       f.File,
 		StartLine:  f.StartLine,
 		EndLine:    f.EndLine,
-		AST:        normalizedAST,
-		Normalized: normalizedAST,
+		AST:        f.Normalized,
+		Normalized: f.Normalized,
 		LineCount:  f.LineCount,
 	}
 }
@@ -220,224 +216,14 @@ func (f *Function) DeepCopy() *Function {
 	return copied
 }
 
-// deepCopyFuncDecl creates a deep copy of a FuncDecl.
+// deepCopyFuncDecl creates a deep copy of a FuncDecl, signature included, that shares no
+// node with the original, so normalizing the copy leaves the original untouched.
 func (f *Function) deepCopyFuncDecl(original *ast.FuncDecl) *ast.FuncDecl {
 	if original == nil {
 		return nil
 	}
 
-	// Create new function declaration with deep copies of all fields
-	copied := &ast.FuncDecl{
-		Doc:  original.Doc,  // Doc comments are typically not modified
-		Recv: original.Recv, // Receiver is typically not modified
-		Name: &ast.Ident{
-			Name: original.Name.Name,
-			Obj:  original.Name.Obj, // Object reference can be shared
-		},
-		Type: original.Type, // Function type is typically not modified
-		Body: f.deepCopyBlockStmt(original.Body),
-	}
-
-	return copied
-}
-
-// deepCopyBlockStmt creates a deep copy of a BlockStmt.
-func (f *Function) deepCopyBlockStmt(original *ast.BlockStmt) *ast.BlockStmt {
-	if original == nil {
-		return nil
-	}
-
-	copied := &ast.BlockStmt{
-		Lbrace: original.Lbrace,
-		Rbrace: original.Rbrace,
-		List:   make([]ast.Stmt, len(original.List)),
-	}
-
-	for i, stmt := range original.List {
-		copied.List[i] = f.deepCopyStmt(stmt)
-	}
-
-	return copied
-}
-
-// deepCopyStmt creates a deep copy of a statement.
-func (f *Function) deepCopyStmt(original ast.Stmt) ast.Stmt {
-	//nolint:errcheck // Type assertion is safe: we know the input is ast.Stmt and return ast.Stmt
-	return f.deepCopyNode(original, func(node ast.Node) ast.Node {
-		switch stmt := node.(type) {
-		case *ast.ReturnStmt:
-			return f.copyReturnStmt(stmt)
-		case *ast.AssignStmt:
-			return f.copyAssignStmt(stmt)
-		case *ast.ExprStmt:
-			return &ast.ExprStmt{X: f.deepCopyExpr(stmt.X)}
-		case *ast.IfStmt:
-			return f.copyIfStmt(stmt)
-		case *ast.ForStmt:
-			return f.copyForStmt(stmt)
-		case *ast.BlockStmt:
-			return f.deepCopyBlockStmt(stmt)
-		default:
-			return stmt
-		}
-	}).(ast.Stmt)
-}
-
-// copyReturnStmt creates a deep copy of a return statement.
-func (f *Function) copyReturnStmt(stmt *ast.ReturnStmt) *ast.ReturnStmt {
-	copied := &ast.ReturnStmt{
-		Return:  stmt.Return,
-		Results: make([]ast.Expr, len(stmt.Results)),
-	}
-	for i, result := range stmt.Results {
-		copied.Results[i] = f.deepCopyExpr(result)
-	}
-	return copied
-}
-
-// copyAssignStmt creates a deep copy of an assignment statement.
-func (f *Function) copyAssignStmt(stmt *ast.AssignStmt) *ast.AssignStmt {
-	copied := &ast.AssignStmt{
-		Lhs:    make([]ast.Expr, len(stmt.Lhs)),
-		TokPos: stmt.TokPos,
-		Tok:    stmt.Tok,
-		Rhs:    make([]ast.Expr, len(stmt.Rhs)),
-	}
-	for i, lhs := range stmt.Lhs {
-		copied.Lhs[i] = f.deepCopyExpr(lhs)
-	}
-	for i, rhs := range stmt.Rhs {
-		copied.Rhs[i] = f.deepCopyExpr(rhs)
-	}
-	return copied
-}
-
-// copyIfStmt creates a deep copy of an if statement.
-func (f *Function) copyIfStmt(stmt *ast.IfStmt) *ast.IfStmt {
-	var initStmt ast.Stmt
-	if stmt.Init != nil {
-		initStmt = f.deepCopyStmt(stmt.Init)
-	}
-
-	var elseStmt ast.Stmt
-	if stmt.Else != nil {
-		elseStmt = f.deepCopyStmt(stmt.Else)
-	}
-
-	return &ast.IfStmt{
-		If:   stmt.If,
-		Init: initStmt,
-		Cond: f.deepCopyExpr(stmt.Cond),
-		Body: f.deepCopyBlockStmt(stmt.Body),
-		Else: elseStmt,
-	}
-}
-
-// copyForStmt creates a deep copy of a for statement.
-func (f *Function) copyForStmt(stmt *ast.ForStmt) *ast.ForStmt {
-	var initStmt ast.Stmt
-	if stmt.Init != nil {
-		initStmt = f.deepCopyStmt(stmt.Init)
-	}
-
-	var condExpr ast.Expr
-	if stmt.Cond != nil {
-		condExpr = f.deepCopyExpr(stmt.Cond)
-	}
-
-	var postStmt ast.Stmt
-	if stmt.Post != nil {
-		postStmt = f.deepCopyStmt(stmt.Post)
-	}
-
-	return &ast.ForStmt{
-		For:  stmt.For,
-		Init: initStmt,
-		Cond: condExpr,
-		Post: postStmt,
-		Body: f.deepCopyBlockStmt(stmt.Body),
-	}
-}
-
-// deepCopyExpr creates a deep copy of an expression.
-func (f *Function) deepCopyExpr(original ast.Expr) ast.Expr {
-	//nolint:errcheck // Type assertion is safe: we know the input is ast.Expr and return ast.Expr
-	return f.deepCopyNode(original, func(node ast.Node) ast.Node {
-		switch expr := node.(type) {
-		case *ast.Ident:
-			return f.copyIdent(expr)
-		case *ast.BasicLit:
-			return f.copyBasicLit(expr)
-		case *ast.BinaryExpr:
-			return f.copyBinaryExpr(expr)
-		case *ast.UnaryExpr:
-			return f.copyUnaryExpr(expr)
-		case *ast.CallExpr:
-			return f.copyCallExpr(expr)
-		default:
-			return expr
-		}
-	}).(ast.Expr)
-}
-
-// deepCopyNode provides common nil-check and type conversion pattern for copying AST nodes.
-func (f *Function) deepCopyNode(original ast.Node, copyFunc func(ast.Node) ast.Node) ast.Node {
-	if original == nil {
-		return nil
-	}
-	return copyFunc(original)
-}
-
-// copyIdent creates a deep copy of an identifier.
-func (f *Function) copyIdent(expr *ast.Ident) *ast.Ident {
-	return &ast.Ident{
-		NamePos: expr.NamePos,
-		Name:    expr.Name,
-		Obj:     expr.Obj,
-	}
-}
-
-// copyBasicLit creates a deep copy of a basic literal.
-func (f *Function) copyBasicLit(expr *ast.BasicLit) *ast.BasicLit {
-	return &ast.BasicLit{
-		ValuePos: expr.ValuePos,
-		Kind:     expr.Kind,
-		Value:    expr.Value,
-	}
-}
-
-// copyBinaryExpr creates a deep copy of a binary expression.
-func (f *Function) copyBinaryExpr(expr *ast.BinaryExpr) *ast.BinaryExpr {
-	return &ast.BinaryExpr{
-		X:     f.deepCopyExpr(expr.X),
-		OpPos: expr.OpPos,
-		Op:    expr.Op,
-		Y:     f.deepCopyExpr(expr.Y),
-	}
-}
-
-// copyUnaryExpr creates a deep copy of a unary expression.
-func (f *Function) copyUnaryExpr(expr *ast.UnaryExpr) *ast.UnaryExpr {
-	return &ast.UnaryExpr{
-		OpPos: expr.OpPos,
-		Op:    expr.Op,
-		X:     f.deepCopyExpr(expr.X),
-	}
-}
-
-// copyCallExpr creates a deep copy of a call expression.
-func (f *Function) copyCallExpr(expr *ast.CallExpr) *ast.CallExpr {
-	copied := &ast.CallExpr{
-		Fun:      f.deepCopyExpr(expr.Fun),
-		Lparen:   expr.Lparen,
-		Args:     make([]ast.Expr, len(expr.Args)),
-		Ellipsis: expr.Ellipsis,
-		Rparen:   expr.Rparen,
-	}
-	for i, arg := range expr.Args {
-		copied.Args[i] = f.deepCopyExpr(arg)
-	}
-	return copied
+	return cloneNode(original)
 }
 
 // normalizeNode recursively normalizes AST nodes by replacing variable names
