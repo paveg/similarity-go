@@ -1,7 +1,9 @@
 package ast_test
 
 import (
+	"bytes"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"strings"
@@ -636,5 +638,63 @@ func testFunction() {
 	// Test that the original and normalized have different ASTs (deep copy worked)
 	if normalized != nil && normalized.AST == function.AST {
 		t.Error("Expected deep copy to create different AST instances")
+	}
+}
+
+func TestFunction_NormalizeLeavesOriginalUntouched(t *testing.T) {
+	src := `package p
+
+type User struct{ Name string }
+
+func process(users []User, limit int, opts map[string]bool) (out []string, err error) {
+	for i, u := range users {
+		switch {
+		case i > limit:
+			defer func() { out = nil }()
+		case opts[u.Name]:
+			out = append(out, u.Name+"!")
+		}
+	}
+	v := User{Name: "x"}
+	go func() { _ = v.Name }()
+	return out, nil
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var decl *ast.FuncDecl
+	for _, d := range file.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok {
+			decl = fd
+		}
+	}
+
+	render := func(node ast.Node) string {
+		var buf bytes.Buffer
+		if formatErr := format.Node(&buf, fset, node); formatErr != nil {
+			t.Fatal(formatErr)
+		}
+		return buf.String()
+	}
+
+	fn := &astpkg.Function{Name: "process", AST: decl}
+	before := render(decl)
+	signature := fn.GetSignature()
+
+	normalized := fn.Normalize()
+
+	if after := render(decl); after != before {
+		t.Errorf("Normalize changed the original AST\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if got := render(normalized.AST); got == before {
+		t.Error("normalized AST is identical to the original; nothing was normalized")
+	}
+	fresh := &astpkg.Function{Name: "process", AST: decl}
+	if got := fresh.GetSignature(); got != signature {
+		t.Errorf("signature after Normalize = %q, want %q", got, signature)
 	}
 }

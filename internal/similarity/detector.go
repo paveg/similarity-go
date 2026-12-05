@@ -8,6 +8,8 @@ import (
 	goast "go/ast"
 	"go/format"
 	"go/token"
+	"go/types"
+	"strings"
 	"sync"
 
 	"github.com/paveg/similarity-go/internal/ast"
@@ -369,61 +371,41 @@ func (d *Detector) calculateSignatureSimilarity(func1, func2 *ast.Function) floa
 }
 
 // getStructuralSignature gets signature without parameter names.
-//
-//nolint:gocognit // Complex structural signature generation algorithm acceptable
 func (d *Detector) getStructuralSignature(fn *ast.Function) string {
 	if fn.AST == nil || fn.AST.Type == nil {
 		return ""
 	}
 
-	// Create a simplified signature focusing on types, not names
-	var paramTypes []string
+	signature := "func(" + strings.Join(d.fieldTypes(fn.AST.Type.Params), ", ") + ")"
 
-	if fn.AST.Type.Params != nil {
-		for _, param := range fn.AST.Type.Params.List {
-			if param.Type != nil {
-				paramTypes = append(paramTypes, d.typeToString(param.Type))
-			}
-		}
-	}
-
-	resultTypes := ""
-	resultCount := 0
-
-	if fn.AST.Type.Results != nil {
-		for _, result := range fn.AST.Type.Results.List {
-			if result.Type != nil {
-				if resultTypes != "" {
-					resultTypes += ", "
-				}
-
-				resultTypes += d.typeToString(result.Type)
-				resultCount++
-			}
-		}
-	}
-
-	signature := "func("
-
-	for i, pt := range paramTypes {
-		if i > 0 {
-			signature += ", "
-		}
-
-		signature += pt
-	}
-
-	signature += ")"
-
-	if resultTypes != "" {
-		if resultCount > 1 {
-			signature += " (" + resultTypes + ")"
-		} else {
-			signature += " " + resultTypes
-		}
+	switch results := d.fieldTypes(fn.AST.Type.Results); len(results) {
+	case 0:
+	case 1:
+		signature += " " + results[0]
+	default:
+		signature += " (" + strings.Join(results, ", ") + ")"
 	}
 
 	return signature
+}
+
+// fieldTypes lists the type of each parameter or result in a field list, once per name,
+// so that (x, y int) and (x int) differ.
+func (d *Detector) fieldTypes(fields *goast.FieldList) []string {
+	if fields == nil {
+		return nil
+	}
+
+	var list []string
+
+	for _, field := range fields.List {
+		typ := d.typeToString(field.Type)
+		for range max(len(field.Names), 1) {
+			list = append(list, typ)
+		}
+	}
+
+	return list
 }
 
 // compareBodyStructure compares the structure of function bodies.
@@ -482,18 +464,9 @@ func (d *Detector) generateASTHash(node goast.Node) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// typeToString converts an AST type to its string representation.
+// typeToString converts an AST type to its source form, such as []int or map[string]bool.
 func (d *Detector) typeToString(expr goast.Expr) string {
-	switch t := expr.(type) {
-	case *goast.Ident:
-		return t.Name
-	case *goast.StarExpr:
-		return "*" + d.typeToString(t.X)
-	case *goast.SelectorExpr:
-		return d.typeToString(t.X) + "." + t.Sel.Name
-	default:
-		return "unknown"
-	}
+	return types.ExprString(expr)
 }
 
 // stringSimilarity calculates simple string similarity.

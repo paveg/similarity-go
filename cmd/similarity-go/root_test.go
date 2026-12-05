@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -207,21 +209,6 @@ func TestApplyFlagOverrides(t *testing.T) {
 
 	if cfg.CLI.DefaultFormat != "yaml" {
 		t.Errorf("Expected format yaml, got %s", cfg.CLI.DefaultFormat)
-	}
-}
-
-func TestGenerateMatchKey(t *testing.T) {
-	key1 := generateMatchKey("abc", "def")
-	key2 := generateMatchKey("def", "abc")
-
-	// Should generate the same key regardless of order
-	if key1 != key2 {
-		t.Errorf("Expected same key, got %s and %s", key1, key2)
-	}
-
-	// Should contain both hashes
-	if !strings.Contains(key1, "abc") || !strings.Contains(key1, "def") {
-		t.Errorf("Key %s should contain both hashes", key1)
 	}
 }
 
@@ -792,5 +779,81 @@ func TestSuppressedFunctionsAreSkipped(t *testing.T) {
 		if fn.Function == "sumB" {
 			t.Errorf("suppressed function sumB appears in a group\n%s", data)
 		}
+	}
+}
+
+func TestUseParallel(t *testing.T) {
+	tests := []struct {
+		workers int
+		want    bool
+	}{
+		{workers: 0, want: true}, // default: one worker per CPU
+		{workers: 1, want: false},
+		{workers: 2, want: true},
+		{workers: 8, want: true},
+	}
+
+	for _, tt := range tests {
+		if got := useParallel(tt.workers); got != tt.want {
+			t.Errorf("useParallel(%d) = %v, want %v", tt.workers, got, tt.want)
+		}
+	}
+}
+
+func TestGroupSimilarMatches_CompleteAndOrderIndependent(t *testing.T) {
+	cfg := config.Default()
+	a := &ast.Function{Name: "a", File: "x.go", StartLine: 1}
+	b := &ast.Function{Name: "b", File: "x.go", StartLine: 20}
+	c := &ast.Function{Name: "c", File: "y.go", StartLine: 5}
+	// Same name and lines as c in another file: Function.Hash cannot tell them apart.
+	cTwin := &ast.Function{Name: "c", File: "z.go", StartLine: 5}
+	d := &ast.Function{Name: "d", File: "w.go", StartLine: 3}
+
+	matches := []similarity.Match{
+		{Function1: b, Function2: c, Similarity: 0.9},
+		{Function1: a, Function2: b, Similarity: 0.8},
+		{Function1: d, Function2: cTwin, Similarity: 0.85},
+	}
+
+	render := func(ms []similarity.Match) string {
+		groups := groupSimilarMatches(ms)
+		data, err := json.Marshal(formatSimilarGroups(groups, cfg))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%d %s", countDuplications(groups), data)
+	}
+
+	want := render(matches)
+	reversed := slices.Clone(matches)
+	slices.Reverse(reversed)
+	for range 20 {
+		if got := render(reversed); got != want {
+			t.Fatalf("output depends on match order\n got: %s\nwant: %s", got, want)
+		}
+	}
+
+	formatted := formatSimilarGroups(groupSimilarMatches(matches), cfg)
+	if len(formatted) != 2 {
+		t.Fatalf("got %d groups, want 2", len(formatted))
+	}
+
+	var names [][]string
+	for _, g := range formatted {
+		var group []string
+		for _, fn := range g["functions"].([]map[string]any) {
+			group = append(group, fmt.Sprintf("%s:%s", fn["file"], fn["function"]))
+		}
+		names = append(names, group)
+	}
+	wantNames := [][]string{{"w.go:d", "z.go:c"}, {"x.go:a", "x.go:b", "y.go:c"}}
+	if fmt.Sprint(names) != fmt.Sprint(wantNames) {
+		t.Errorf("groups = %v, want %v", names, wantNames)
+	}
+	if score := formatted[1]["similarity_score"]; score != 0.9 {
+		t.Errorf("similarity_score = %v, want 0.9 (highest pair)", score)
+	}
+	if got := countDuplications(groupSimilarMatches(matches)); got != 5 {
+		t.Errorf("countDuplications = %d, want 5", got)
 	}
 }

@@ -2,7 +2,6 @@ package similarity
 
 import (
 	goast "go/ast"
-	"go/token"
 	"strings"
 	"testing"
 
@@ -838,6 +837,42 @@ func test(a int, b string) (int, error) {
 	}
 }
 
+func TestDetector_GetStructuralSignature_Types(t *testing.T) {
+	detector := NewDetector(0.5)
+
+	tests := []struct {
+		name     string
+		source   string
+		expected string
+	}{
+		{"grouped params count once per name", "func f(x, y int) int", "func(int, int) int"},
+		{"single param", "func f(x int) int", "func(int) int"},
+		{"unnamed params", "func f(int, string)", "func(int, string)"},
+		{"grouped results", "func f() (x, y int)", "func() (int, int)"},
+		{"multiple results", "func f() (int, error)", "func() (int, error)"},
+		{"single named result", "func f() (n int)", "func() int"},
+		{"slice", "func f(x []int) int", "func([]int) int"},
+		{"map", "func f(x map[string]bool) int", "func(map[string]bool) int"},
+		{"array", "func f(x [4]byte)", "func([4]byte)"},
+		{"channel", "func f(x <-chan int)", "func(<-chan int)"},
+		{"func", "func f(cb func(int) error)", "func(func(int) error)"},
+		{"interface", "func f(x interface{})", "func(interface{})"},
+		{"variadic", "func f(xs ...string)", "func(...string)"},
+		{"generic", "func f[T any](x T, ys []T)", "func(T, []T)"},
+		{"qualified pointer", "func f(x *strings.Builder)", "func(*strings.Builder)"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := "package main\n\n" + tt.source + " {\n\tpanic(0)\n}\n"
+			fn := testhelpers.CreateFunctionFromSource(t, source, "f")
+			if got := detector.getStructuralSignature(fn); got != tt.expected {
+				t.Errorf("getStructuralSignature() = %q, want %q", got, tt.expected)
+			}
+		})
+	}
+}
+
 func TestDetector_CompareBodyStructure(t *testing.T) {
 	detector := NewDetector(0.5)
 
@@ -925,9 +960,22 @@ func TestDetector_TypeToString(t *testing.T) {
 			expected: "fmt.Print",
 		},
 		{
-			name:     "unknown type",
-			expr:     &goast.BasicLit{Kind: token.INT, Value: "42"},
-			expected: "unknown",
+			name:     "slice type",
+			expr:     &goast.ArrayType{Elt: &goast.Ident{Name: "int"}},
+			expected: "[]int",
+		},
+		{
+			name: "map type",
+			expr: &goast.MapType{
+				Key:   &goast.Ident{Name: "string"},
+				Value: &goast.Ident{Name: "bool"},
+			},
+			expected: "map[string]bool",
+		},
+		{
+			name:     "variadic",
+			expr:     &goast.Ellipsis{Elt: &goast.Ident{Name: "any"}},
+			expected: "...any",
 		},
 	}
 
