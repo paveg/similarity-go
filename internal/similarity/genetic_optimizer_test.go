@@ -82,19 +82,40 @@ func TestGeneticOptimizer_generateRandomWeights(t *testing.T) {
 			t.Errorf("Expected penalty weight 0.3, got %f", weights.DifferentSignature)
 		}
 
-		// Check weights remain within reasonable normalized bounds.
-		if weights.TreeEdit < 0.05 || weights.TreeEdit > 0.7 {
-			t.Errorf("TreeEdit weight out of reasonable range: %f", weights.TreeEdit)
+		// Check weights stay within the range the generator can reach after normalization.
+		checkNormalizedRange(t, "TreeEdit", weights.TreeEdit, 0)
+		checkNormalizedRange(t, "TokenSimilarity", weights.TokenSimilarity, 1)
+		checkNormalizedRange(t, "Structural", weights.Structural, 2)
+		checkNormalizedRange(t, "Signature", weights.Signature, 3)
+	}
+}
+
+// checkNormalizedRange checks a normalized weight against the bounds generateRandomWeights
+// can produce: weight i is smallest when it takes its minimum and every other weight its
+// maximum, and largest the other way round.
+func checkNormalizedRange(t *testing.T, name string, got float64, index int) {
+	t.Helper()
+
+	mins := []float64{treeEditOffset, tokenSimilarityOffset, structuralOffset, signatureOffset}
+	maxs := []float64{
+		treeEditOffset + treeEditRange,
+		tokenSimilarityOffset + tokenSimilarityRange,
+		structuralOffset + structuralRange,
+		signatureOffset + signatureRange,
+	}
+
+	var otherMins, otherMaxs float64
+	for i := range mins {
+		if i != index {
+			otherMins += mins[i]
+			otherMaxs += maxs[i]
 		}
-		if weights.TokenSimilarity < 0.05 || weights.TokenSimilarity > 0.7 {
-			t.Errorf("TokenSimilarity weight out of reasonable range: %f", weights.TokenSimilarity)
-		}
-		if weights.Structural < 0.05 || weights.Structural > 0.6 {
-			t.Errorf("Structural weight out of reasonable range: %f", weights.Structural)
-		}
-		if weights.Signature < 0.05 || weights.Signature > 0.4 {
-			t.Errorf("Signature weight out of reasonable range: %f", weights.Signature)
-		}
+	}
+
+	lower := mins[index] / (mins[index] + otherMaxs)
+	upper := maxs[index] / (maxs[index] + otherMins)
+	if got < lower || got > upper {
+		t.Errorf("%s weight %f outside reachable range [%f, %f]", name, got, lower, upper)
 	}
 }
 

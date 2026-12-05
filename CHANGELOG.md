@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `//similarity:ignore` directive in a function's doc comment leaves that function
+  out of the analysis; the report counts such functions in
+  `summary.suppressed_functions` (#20).
+
 ## [v0.2.0] - 2025-09-19
 
 ### Added

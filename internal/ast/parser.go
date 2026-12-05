@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
+	"strings"
 
 	"github.com/paveg/similarity-go/pkg/types"
 )
@@ -123,11 +124,34 @@ func (p *Parser) createFunction(funcDecl *ast.FuncDecl, filename string) *Functi
 	lineCount := endPos.Line - startPos.Line + 1
 
 	return &Function{
-		Name:      funcDecl.Name.Name,
-		File:      filename,
-		StartLine: startPos.Line,
-		EndLine:   endPos.Line,
-		AST:       funcDecl,
-		LineCount: lineCount,
+		Name:       funcDecl.Name.Name,
+		File:       filename,
+		StartLine:  startPos.Line,
+		EndLine:    endPos.Line,
+		AST:        funcDecl,
+		LineCount:  lineCount,
+		Suppressed: hasSuppressionDirective(funcDecl.Doc),
 	}
+}
+
+// suppressionDirective marks a function to leave out of similarity analysis.
+// Like other Go directives it has no space after the slashes, and it may be
+// followed by a reason: //similarity:ignore Type-specific implementation.
+const suppressionDirective = "//similarity:ignore"
+
+// hasSuppressionDirective reports whether a doc comment holds the suppression directive
+// on a line of its own.
+func hasSuppressionDirective(doc *ast.CommentGroup) bool {
+	if doc == nil {
+		return false
+	}
+
+	for _, comment := range doc.List {
+		rest, found := strings.CutPrefix(comment.Text, suppressionDirective)
+		if found && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
+			return true
+		}
+	}
+
+	return false
 }

@@ -115,19 +115,34 @@ func runSimilarityCheck(args *CLIArgs, cmd *cobra.Command, targets []string) err
 
 	// Parse all target files
 	allFunctions := parseAllTargets(parser, targets, cfg, args.verbose)
+	analyzed, suppressed := withoutSuppressed(allFunctions)
 
 	if args.verbose {
-		_, _ = fmt.Fprintf(os.Stderr, "[similarity-go] Found %d functions for analysis\n", len(allFunctions))
+		_, _ = fmt.Fprintf(os.Stderr, "[similarity-go] Found %d functions for analysis (%d suppressed)\n",
+			len(analyzed), suppressed)
 	}
 
 	// Find similar functions
-	similarMatches, err := findSimilarFunctions(cfg, detector, allFunctions, args.verbose)
+	similarMatches, err := findSimilarFunctions(cfg, detector, analyzed, args.verbose)
 	if err != nil {
 		return err
 	}
 
 	// Generate and output results
-	return generateAndOutputResults(allFunctions, similarMatches, cfg, args.output)
+	return generateAndOutputResults(allFunctions, suppressed, similarMatches, cfg, args.output)
+}
+
+// withoutSuppressed returns the functions to analyze, leaving out those marked with
+// //similarity:ignore, and how many were left out.
+func withoutSuppressed(functions []*ast.Function) ([]*ast.Function, int) {
+	analyzed := make([]*ast.Function, 0, len(functions))
+	for _, fn := range functions {
+		if !fn.Suppressed {
+			analyzed = append(analyzed, fn)
+		}
+	}
+
+	return analyzed, len(functions) - len(analyzed)
 }
 
 // loadAndConfigureSetup loads configuration and logs setup information.
@@ -223,6 +238,7 @@ func createProgressCallback() func(completed, total int) {
 // generateAndOutputResults generates output data and writes it.
 func generateAndOutputResults(
 	allFunctions []*ast.Function,
+	suppressedFunctions int,
 	similarMatches []similarity.Match,
 	cfg *config.Config,
 	outputPath string,
@@ -233,9 +249,10 @@ func generateAndOutputResults(
 	// Prepare output
 	output := map[string]any{
 		"summary": map[string]any{
-			"total_functions":    len(allFunctions),
-			"similar_groups":     len(similarGroups),
-			"total_duplications": countDuplications(similarGroups),
+			"total_functions":      len(allFunctions),
+			"suppressed_functions": suppressedFunctions,
+			"similar_groups":       len(similarGroups),
+			"total_duplications":   countDuplications(similarGroups),
 		},
 		"similar_groups": formatSimilarGroups(similarGroups, cfg),
 	}
