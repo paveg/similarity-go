@@ -460,3 +460,86 @@ func stringSliceEqual(a, b []string) bool {
 
 	return true
 }
+
+func TestParser_SuppressionDirective(t *testing.T) {
+	source := `package main
+
+// plain has no directive.
+func plain() int {
+	return 1
+}
+
+// withReason is skipped on purpose.
+//
+//similarity:ignore Type-specific implementation
+func withReason() int {
+	return 2
+}
+
+//similarity:ignore
+func bare() int {
+	return 3
+}
+
+// mention says //similarity:ignore in prose, which is not a directive.
+func mention() int {
+	return 4
+}
+
+// spaced uses a space after the slashes, which is not a directive.
+// similarity:ignore
+func spaced() int {
+	return 5
+}
+
+//similarity:ignored is a different word.
+func otherWord() int {
+	return 6
+}
+
+/* similarity:ignore */
+func block() int {
+	return 7
+}
+
+func inside() int {
+	//similarity:ignore
+	return 8
+}
+`
+	want := map[string]bool{
+		"plain":      false,
+		"withReason": true,
+		"bare":       true,
+		"mention":    false,
+		"spaced":     false,
+		"otherWord":  false,
+		"block":      false,
+		"inside":     false,
+	}
+
+	tmpFile, err := os.CreateTemp(t.TempDir(), "suppress*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tmpFile.WriteString(source); err != nil {
+		t.Fatal(err)
+	}
+	tmpFile.Close()
+
+	result := ast.NewParser().ParseFile(tmpFile.Name())
+	if result.IsErr() {
+		t.Fatalf("ParseFile failed: %v", result.Error())
+	}
+
+	functions := result.Unwrap().Functions
+	if len(functions) != len(want) {
+		t.Fatalf("got %d functions, want %d", len(functions), len(want))
+	}
+
+	for _, fn := range functions {
+		if got := fn.Suppressed; got != want[fn.Name] {
+			t.Errorf("%s: Suppressed = %v, want %v", fn.Name, got, want[fn.Name])
+		}
+	}
+}

@@ -22,6 +22,7 @@ type Function struct {
 	hash       string        // Cached structure hash
 	signature  string        // Cached function signature
 	LineCount  int           // Number of lines in the function
+	Suppressed bool          // Doc comment has the //similarity:ignore directive
 	mu         sync.RWMutex  // Protects cached fields (hash, signature)
 }
 

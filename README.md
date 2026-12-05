@@ -112,6 +112,7 @@ The tool generates structured JSON/YAML reports with detailed similarity analysi
   ],
   "summary": {
     "similar_groups": 1,
+    "suppressed_functions": 0,
     "total_duplications": 2,
     "total_functions": 45
   }
@@ -222,6 +223,26 @@ ignore:
     - "vendor/"
     - ".git/"
 ```
+
+### Suppressing a Function
+
+Some duplication is intentional. To leave one function out of the analysis while
+the rest of its file is still checked, put the `//similarity:ignore` directive in
+its doc comment, on a line of its own, with an optional reason:
+
+```go
+// ProcessUserData handles user-specific data transformation.
+//
+//similarity:ignore Type-specific implementation
+func (*UserHandler) ProcessUserData(data *UserData) (*Result, error) {
+	// ...
+}
+```
+
+Like other Go directives (`//go:generate`, `//nolint`), it has no space after the
+slashes. A suppressed function is never compared with any other function, and the
+report counts it in `summary.suppressed_functions` (`total_functions` still
+includes it).
 
 ## License
 

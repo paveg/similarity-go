@@ -728,3 +728,69 @@ func TestFlagValidation(t *testing.T) {
 		t.Error("expected error with invalid format")
 	}
 }
+
+func TestSuppressedFunctionsAreSkipped(t *testing.T) {
+	body := `{
+	total := 0
+	for i := 0; i < len(items); i++ {
+		if items[i] > 0 {
+			total += items[i] * 2
+		}
+	}
+	return total
+}
+`
+	source := "package sample\n\nfunc sumA(items []int) int " + body +
+		"\n// sumB mirrors sumA on purpose.\n//\n//similarity:ignore Type-specific implementation\n" +
+		"func sumB(items []int) int " + body +
+		"\nfunc sumC(values []int) int " + strings.ReplaceAll(body, "items", "values")
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sample.go"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outPath := filepath.Join(t.TempDir(), "out.json")
+
+	args := &CLIArgs{}
+	cmd := newRootCommand(args)
+	cmd.SetArgs([]string{"--threshold", "0.8", "--output", outPath, dir})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("Execute failed: %v", err)
+	}
+
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var out struct {
+		Summary struct {
+			TotalFunctions      int `json:"total_functions"`
+			SuppressedFunctions int `json:"suppressed_functions"`
+			SimilarGroups       int `json:"similar_groups"`
+		} `json:"summary"`
+		SimilarGroups []struct {
+			Functions []struct {
+				Function string `json:"function"`
+			} `json:"functions"`
+		} `json:"similar_groups"`
+	}
+	if err = json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("invalid JSON: %v\n%s", err, data)
+	}
+
+	if out.Summary.TotalFunctions != 3 {
+		t.Errorf("total_functions = %d, want 3", out.Summary.TotalFunctions)
+	}
+	if out.Summary.SuppressedFunctions != 1 {
+		t.Errorf("suppressed_functions = %d, want 1", out.Summary.SuppressedFunctions)
+	}
+	if out.Summary.SimilarGroups != 1 {
+		t.Fatalf("similar_groups = %d, want 1 (sumA and sumC)\n%s", out.Summary.SimilarGroups, data)
+	}
+	for _, fn := range out.SimilarGroups[0].Functions {
+		if fn.Function == "sumB" {
+			t.Errorf("suppressed function sumB appears in a group\n%s", data)
+		}
+	}
+}
