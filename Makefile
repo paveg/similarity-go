@@ -46,6 +46,11 @@ coverage-report: test-coverage
 bench:
 	go test -bench=. -benchmem ./...
 
+# Run mutation testing (requires gremlins); SHARD=core|stats|tuning|rest runs one CI shard
+.PHONY: mutation
+mutation:
+	./scripts/mutation.sh $(or $(SHARD),all)
+
 # Build the application
 .PHONY: build
 build:
@@ -121,6 +126,7 @@ help:
 	@echo "  coverage-html - Generate HTML coverage report"
 	@echo "  coverage-report - Display coverage report"
 	@echo "  bench         - Run benchmarks"
+	@echo "  mutation      - Run mutation testing with gremlins (SHARD=core|stats|tuning|rest)"
 	@echo "  build         - Build the application (to $(BIN_DIR)/)"
 	@echo "  build-all     - Build for all platforms"
 	@echo "  build-linux   - Build for Linux (amd64, arm64)"
