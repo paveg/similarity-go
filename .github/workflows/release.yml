@@ -16,6 +16,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: Setup Go
@@ -23,6 +24,8 @@ jobs:
         with:
           go-version: '1.27'
           check-latest: true
+          # A release builds from a clean module download, never from a cache another run wrote.
+          cache: false
 
       - name: Run Tests
         run: |
